@@ -11,9 +11,10 @@ import {
   AuthenticationError,
   InternalServerError,
   logger,
+  NotFoundError,
+  snakeToCamel,
 } from "../../../utils";
-import {UpdateFormDTO } from "../../../interfaces";
-import { Database } from "../../../config";
+import { FormRow, UpdateFormDTO } from "../../../interfaces";
 
 const router = express.Router();
 
@@ -24,13 +25,13 @@ router.put(
   updateFormValidation,
   validateRequest,
   async (req: Request, res: Response, next: NextFunction) => {
-    let transaction;
+    // let transaction;
     try {
       if (!req.currentUser) {
         throw new AuthenticationError("user not authenticated");
       }
 
-      const { id } = req.params;
+      // const { id } = req.params;
       const { title, description } = req.body as UpdateFormDTO;
       const currentUser = req.currentUser;
 
@@ -40,27 +41,55 @@ router.put(
         );
       }
 
-      const existingForm = await Form.findById(id as string);
+      const existingForm = await Form.findById(req.params.id as string);
       if (!existingForm) {
         throw new AppError("Form not found", 404);
       }
 
-      transaction = await Database.beginTransaction();
+      const fieldsToCompare: Array<keyof FormRow> = ["title", "description"];
 
-      const updateData: Partial<UpdateFormDTO> = {};
-      if (title !== undefined) updateData.title = title;
-      if (description !== undefined) updateData.description = description;
+      const updateFields = getChangedFields(
+        { title, description },
+        existingForm,
+        fieldsToCompare,
+        // currentUser.role === "admin",
+      );
+
+      if (Object.keys(updateFields).length === 0) {
+        return res.sendResponse(
+          {
+            data: snakeToCamel(existingForm),
+            message: "No changes detected",
+          },
+          200,
+          {
+            targetType: "form",
+            targetId: existingForm.id,
+            action: "update",
+          },
+        );
+      }
+
+      // transaction = await Database.beginTransaction();
+
+      const updateObj = {
+        ...updateFields,
+      }
+
+      // const updateData: Partial<UpdateFormDTO> = {};
+      // if (title !== undefined) updateData.title = title;
+      // if (description !== undefined) updateData.description = description;
 
       const updatedForm = await Form.updateById(
-        id as string,
-        updateData,
-        transaction,
+        req.params.id as string,
+        updateObj,
+        // transaction,
       );
 
       if (!updatedForm) {
         throw new InternalServerError("Failed to updated Form");
       }
-      await Database.commitTransaction(transaction);
+      // await Database.commitTransaction(transaction);
 
       const formResponse = {
         id: updatedForm.id,
@@ -73,10 +102,10 @@ router.put(
 
       res.sendResponse(
         {
-          message: "Consumer updated successfully.",
+          message: "form updated successfully.",
           form: formResponse,
         },
-        200
+        200,
       );
     } catch (error: any) {
       logger.error(`Update form error: ${error.message}`);
@@ -84,5 +113,32 @@ router.put(
     }
   },
 );
+
+
+const getChangedFields = (
+  newData: Partial<FormRow>,
+  existingData: FormRow,
+  fields: Array<keyof FormRow>,
+  // isAdmin: boolean = false,
+): Partial<FormRow> => {
+  const changes: Partial<FormRow> = {};
+  for (const field of fields) {
+    const newValue = newData[field];
+    const oldValue = existingData[field];
+    if (newValue === undefined) continue;
+    
+    if (field === "title") {
+      if (newValue !== oldValue) {
+        changes[field] = newValue as any;
+      }
+    }
+    if (field === "description") {
+      if (newValue !== oldValue) {
+        changes[field] = newValue as any;
+      }
+    }
+  }
+  return changes;
+};
 
 export { router as UpdateFormRouter };
